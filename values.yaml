@@ -1,0 +1,140 @@
+---
+nameOverride: ""
+fullnameOverride: ""
+
+maas:
+  apiUrl: https://maas.apps.ocp.cloud.rhai-tmm.dev
+  # Pass at install time: helm install ... --set maas.apiKey=<key>
+  apiKey: ""
+  existingSecret: ""      # if set, use this Secret instead of creating one
+  existingSecretKey: "MAAS_API_KEY"
+
+# Models from: curl -sSk $MAAS_API_URL/maas-api/v1/models | jq '.data[]|{id,url,type}'
+# Each model has its own dedicated MaaS endpoint (per-model URLs confirmed).
+# They are configured as individual remote::vllm providers in run.yaml.
+models:
+  - id: bge-m3
+    url: https://maas.apps.ocp.cloud.rhai-tmm.dev/prelude-maas/bge-m3
+    type: embedding
+    metadata:
+      embedding_dimension: 1024
+  - id: diffusiongemma-4
+    url: https://maas.apps.ocp.cloud.rhai-tmm.dev/prelude-maas/diffusiongemma-4
+    type: llm
+  - id: gemma4
+    url: https://maas.apps.ocp.cloud.rhai-tmm.dev/prelude-maas/gemma4
+    type: llm
+  - id: granite-vision-32-2b
+    url: https://maas.apps.ocp.cloud.rhai-tmm.dev/prelude-maas/granite-vision-32-2b
+    type: llm
+  - id: llama-32-3b
+    url: https://maas.apps.ocp.cloud.rhai-tmm.dev/prelude-maas/llama-32-3b
+    type: llm
+  - id: llama-4-scout-17b-16e-w4a16
+    url: https://maas.apps.ocp.cloud.rhai-tmm.dev/prelude-maas/llama-4-scout-17b-16e-w4a16
+    type: llm
+  - id: nemotron-cascade-2-30b
+    url: https://maas.apps.ocp.cloud.rhai-tmm.dev/prelude-maas/nemotron-cascade-2-30b
+    type: llm
+  - id: qwen25-vl-7b-instruct-fp8
+    url: https://maas.apps.ocp.cloud.rhai-tmm.dev/prelude-maas/qwen25-vl-7b-instruct-fp8
+    type: llm
+  - id: qwen35-9b
+    url: https://maas.apps.ocp.cloud.rhai-tmm.dev/prelude-maas/qwen35-9b
+    type: llm
+  - id: qwen36-27b
+    url: https://maas.apps.ocp.cloud.rhai-tmm.dev/prelude-maas/qwen36-27b
+    type: llm
+
+server:
+  replicas: 1
+  storage:
+    size: 20Gi
+  network:
+    externalAccess:
+      enabled: true
+      hostname: ""   # leave empty for auto-generated <name>-<namespace>.apps.<cluster>
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits: {}    # no limits — set e.g. cpu: "2" memory: 4Gi for production
+
+# Auth — controls who can access OGX.
+#
+# type: ""             No auth. Open access (dev/trusted network only).
+# type: kubernetes     Recommended for OpenShift. Validates any OpenShift user
+#                      token (OAuth, service account, LDAP-backed) via the local
+#                      cluster's SelfSubjectReview API. Zero extra infrastructure.
+# type: oauth2_token   JWT validation via OpenShift OIDC JWKS. Better throughput
+#                      at scale (stateless); requires a service account token for
+#                      JWKS endpoint auth (OpenShift requires this).
+#
+# To enable kubernetes auth, set type: kubernetes and leave oidc fields empty.
+# To enable oidc auth, set type: oauth2_token and fill issuer/jwksUri/jwksToken.
+auth:
+  type: kubernetes      # "" | kubernetes | oauth2_token
+
+  # ── kubernetes auth fields ─────────────────────────────────────────────────
+  # Uses SelfSubjectReview — validates OpenShift OAuth tokens, service account
+  # tokens, and any other token the local cluster API server recognises.
+  kubernetes:
+    apiServerUrl: https://kubernetes.default.svc
+    verifyTls: true
+    # claimsMapping maps OpenShift userInfo fields to OGX attribute categories:
+    #   username → roles   (used in access policy "user with X in roles")
+    #   groups   → teams   (used in access policy "user in owners teams")
+    claimsMapping:
+      username: roles
+      groups: teams
+    # tenantClaim: username   # uncomment to isolate data per OpenShift username
+
+  # ── oauth2_token (OpenShift OIDC) fields ──────────────────────────────────
+  # Get these values with:
+  #   oc get --raw /.well-known/openid-configuration | jq '{issuer,jwks_uri}'
+  #   oc create token default -n default   # service account token for JWKS auth
+  oidc:
+    issuer: ""
+    jwksUri: ""
+    jwksToken: ""    # OpenShift requires auth to read /openid/v1/jwks
+    audience: "ogx"
+    verifyTls: "true"
+    claimsMapping:
+      sub: roles
+      groups: teams
+
+  # ── ABAC access policy (applies to all auth types) ────────────────────────
+  accessPolicy:
+    - permit:
+        actions: [read]
+      when: resource is unowned
+      description: "All users can read shared models"
+    - permit:
+        actions: [create]
+      description: "Any authenticated user can create resources"
+    - permit:
+        actions: [read, update, delete]
+      when: user is owner
+      description: "Users manage their own resources"
+
+cnpg:
+  cluster:
+    name: ogx-store
+    instances: 1
+    database: ogx
+    owner: ogx
+    storage:
+      size: 2Gi
+      storageClass: gp3-csi
+    resources:
+      limits:
+        cpu: "1"
+        memory: 2Gi
+      requests:
+        cpu: 200m
+        memory: 256Mi
+
+postgres:
+  poolSize: 10
+  maxOverflow: 20
+  poolRecycle: 3600

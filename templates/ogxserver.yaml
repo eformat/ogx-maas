@@ -1,0 +1,67 @@
+---
+apiVersion: ogx.io/v1beta1
+kind: OGXServer
+metadata:
+  name: {{ include "ogx-maas.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "ogx-maas.labels" . | nindent 4 }}
+spec:
+  distribution:
+    name: rh
+  workload:
+    replicas: {{ .Values.server.replicas }}
+    storage:
+      size: {{ .Values.server.storage.size }}
+    resources:
+      requests:
+        {{- toYaml .Values.server.resources.requests | nindent 8 }}
+      {{- if .Values.server.resources.limits }}
+      limits:
+        {{- toYaml .Values.server.resources.limits | nindent 8 }}
+      {{- end }}
+    overrides:
+      env:
+        # ── Secrets injected at runtime (not safe to embed in run.yaml) ─
+        - name: MAAS_API_KEY
+          valueFrom:
+            secretKeyRef:
+              name: {{ if .Values.maas.existingSecret }}{{ .Values.maas.existingSecret }}{{ else }}{{ include "ogx-maas.fullname" . }}-maas{{ end }}
+              key: {{ .Values.maas.existingSecretKey }}
+        # CNPG auto-creates secret <cluster-name>-app with host/username/password keys
+        - name: POSTGRES_HOST
+          valueFrom:
+            secretKeyRef:
+              name: {{ .Values.cnpg.cluster.name }}-app
+              key: host
+        - name: POSTGRES_USER
+          valueFrom:
+            secretKeyRef:
+              name: {{ .Values.cnpg.cluster.name }}-app
+              key: username
+        - name: POSTGRES_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: {{ .Values.cnpg.cluster.name }}-app
+              key: password
+        - name: POSTGRES_DB
+          value: {{ .Values.cnpg.cluster.database | quote }}
+        {{- if eq .Values.auth.type "oauth2_token" }}
+        # ── OIDC auth env vars (jwksToken is a secret, so injected here) ─
+        {{- if .Values.auth.oidc.jwksToken }}
+        - name: OGX_JWKS_TOKEN
+          value: {{ .Values.auth.oidc.jwksToken | quote }}
+        {{- end }}
+        {{- end }}
+  # Full config.yaml override — replaces the default rh-dev distribution config
+  # with our multi-model MaaS provider configuration.
+  # ConfigMap must carry label ogx.io/watch: "true" (set in configmap.yaml).
+  network:
+    externalAccess:
+      enabled: {{ .Values.server.network.externalAccess.enabled }}
+      {{- if .Values.server.network.externalAccess.hostname }}
+      hostname: {{ .Values.server.network.externalAccess.hostname | quote }}
+      {{- end }}
+  overrideConfig:
+    name: {{ include "ogx-maas.fullname" . }}-run-config
+    key: config.yaml

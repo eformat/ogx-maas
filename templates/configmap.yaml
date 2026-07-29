@@ -1,0 +1,178 @@
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "ogx-maas.fullname" . }}-run-config
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "ogx-maas.labels" . | nindent 4 }}
+    ogx.io/watch: "true"
+data:
+  config.yaml: |
+    version: 2
+    distro_name: maas
+    apis:
+    - inference
+    - responses
+    - interactions
+    - messages
+    - files
+    - file_processors
+    - skills
+    - tool_runtime
+    - vector_io
+    providers:
+      inference:
+      {{- range .Values.models }}
+      - provider_id: {{ .id }}
+        provider_type: remote::vllm
+        config:
+          base_url: {{ .url }}/v1
+          api_token: ${env.MAAS_API_KEY:=}
+          network:
+            tls:
+              verify: false
+      {{- end }}
+      vector_io:
+      - provider_id: faiss
+        provider_type: inline::faiss
+        config:
+          persistence:
+            namespace: vector_io::faiss
+            backend: kv_default
+      files:
+      - provider_id: builtin-files
+        provider_type: inline::localfs
+        config:
+          storage_dir: /.ogx/files
+          metadata_store:
+            table_name: files_metadata
+            backend: sql_default
+      file_processors:
+      - provider_id: auto
+        provider_type: inline::auto
+      interactions:
+      - provider_id: builtin
+        provider_type: inline::builtin
+        config:
+          store:
+            table_name: interactions
+            backend: sql_default
+      messages:
+      - provider_id: builtin
+        provider_type: inline::builtin
+        config:
+          kvstore:
+            namespace: message_batches
+            backend: kv_default
+      responses:
+      - provider_id: builtin
+        provider_type: inline::builtin
+        config:
+          persistence:
+            responses:
+              table_name: responses
+              backend: sql_default
+              max_write_queue_size: 10000
+              num_writers: 4
+      skills:
+      - provider_id: builtin
+        provider_type: inline::builtin
+        config:
+          persistence:
+            namespace: skills
+            backend: kv_default
+      tool_runtime:
+      - provider_id: model-context-protocol
+        provider_type: remote::model-context-protocol
+    storage:
+      backends:
+        kv_default:
+          type: kv_postgres
+          host: ${env.POSTGRES_HOST:={{ .Values.cnpg.cluster.name }}-rw.{{ .Release.Namespace }}.svc}
+          port: 5432
+          db: ${env.POSTGRES_DB:={{ .Values.cnpg.cluster.database }}}
+          user: ${env.POSTGRES_USER:={{ .Values.cnpg.cluster.owner }}}
+          password: ${env.POSTGRES_PASSWORD:=}
+          table_name: ogx_kvstore
+        sql_default:
+          type: sql_postgres
+          host: ${env.POSTGRES_HOST:={{ .Values.cnpg.cluster.name }}-rw.{{ .Release.Namespace }}.svc}
+          port: 5432
+          db: ${env.POSTGRES_DB:={{ .Values.cnpg.cluster.database }}}
+          user: ${env.POSTGRES_USER:={{ .Values.cnpg.cluster.owner }}}
+          password: ${env.POSTGRES_PASSWORD:=}
+          pool_size: {{ .Values.postgres.poolSize }}
+          max_overflow: {{ .Values.postgres.maxOverflow }}
+          pool_recycle: {{ .Values.postgres.poolRecycle }}
+          pool_pre_ping: true
+      stores:
+        metadata:
+          namespace: registry
+          backend: kv_default
+        inference:
+          table_name: inference_store
+          backend: sql_default
+          max_write_queue_size: 10000
+          num_writers: 4
+        conversations:
+          table_name: openai_conversations
+          backend: sql_default
+        prompts:
+          table_name: prompts
+          backend: sql_default
+        connectors:
+          table_name: connectors
+          backend: sql_default
+        vector_stores:
+          table_name: vector_stores
+          backend: sql_default
+    registered_resources:
+      models:
+      {{- range .Values.models }}
+      - model_id: {{ .id }}
+        provider_id: {{ .id }}
+        provider_model_id: {{ .id }}
+        model_type: {{ .type }}
+        {{- if .metadata }}
+        metadata:
+          {{- toYaml .metadata | nindent 10 }}
+        {{- else }}
+        metadata: {}
+        {{- end }}
+      {{- end }}
+      vector_stores: []
+    server:
+      port: 8321
+      {{- if eq .Values.auth.type "kubernetes" }}
+      auth:
+        provider_config:
+          type: kubernetes
+          api_server_url: {{ .Values.auth.kubernetes.apiServerUrl | quote }}
+          verify_tls: {{ .Values.auth.kubernetes.verifyTls }}
+          tls_cafile: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+          claims_mapping:
+            {{- toYaml .Values.auth.kubernetes.claimsMapping | nindent 12 }}
+          {{- if .Values.auth.kubernetes.tenantClaim }}
+          tenant_claim: {{ .Values.auth.kubernetes.tenantClaim | quote }}
+          {{- end }}
+        access_policy:
+          {{- toYaml .Values.auth.accessPolicy | nindent 10 }}
+      {{- else if eq .Values.auth.type "oauth2_token" }}
+      auth:
+        provider_config:
+          type: oauth2_token
+          issuer: {{ .Values.auth.oidc.issuer | quote }}
+          audience: {{ .Values.auth.oidc.audience | quote }}
+          verify_tls: {{ .Values.auth.oidc.verifyTls }}
+          jwks:
+            uri: {{ .Values.auth.oidc.jwksUri | quote }}
+            {{- if .Values.auth.oidc.jwksToken }}
+            token: {{ .Values.auth.oidc.jwksToken | quote }}
+            {{- end }}
+          claims_mapping:
+            {{- toYaml .Values.auth.oidc.claimsMapping | nindent 12 }}
+        access_policy:
+          {{- toYaml .Values.auth.accessPolicy | nindent 10 }}
+      {{- end }}
+    connectors: []

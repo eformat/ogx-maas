@@ -1,0 +1,14 @@
+---
+apiVersion: v2
+name: ogx-maas
+description: OGX AI Gateway configured for Red Hat MaaS (Model as a Service)
+type: application
+version: 0.1.0
+appVersion: "latest"
+keywords:
+  - ogx
+  - maas
+  - ai-gateway
+  - openshift-ai
+maintainers:
+  - name: Red Hat AI

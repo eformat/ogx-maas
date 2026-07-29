@@ -1,0 +1,23 @@
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: {{ .Values.cnpg.cluster.name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "ogx-maas.labels" . | nindent 4 }}
+spec:
+  instances: {{ .Values.cnpg.cluster.instances }}
+  bootstrap:
+    initdb:
+      database: {{ .Values.cnpg.cluster.database }}
+      owner: {{ .Values.cnpg.cluster.owner }}
+  managed:
+    roles:
+      - name: {{ .Values.cnpg.cluster.owner }}
+        login: true
+  resources:
+    {{- toYaml .Values.cnpg.cluster.resources | nindent 4 }}
+  storage:
+    size: {{ .Values.cnpg.cluster.storage.size }}
+    storageClass: {{ .Values.cnpg.cluster.storage.storageClass }}
